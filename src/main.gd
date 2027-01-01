@@ -416,7 +416,7 @@ func _quality(q: int) -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = [0.6, 0.8, 1.0, SCALES[_level]][q]
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_2X if _level < 3 else Viewport.MSAA_DISABLED][q]
-	vp.mesh_lod_threshold = [4.0, 2.0, 1.0, 6.0 if weak else 3.0][q]
+	vp.mesh_lod_threshold = [4.0, 2.0, 1.0, 4.5 if weak else 3.0][q]
 	world.env.ssao_enabled = q == 2
 	world.env.glow_enabled = q > 0 and (q < 3 or _level < 4)
 	world.sun.directional_shadow_max_distance = [50.0, 85.0, 140.0, 42.0 if weak else 55.0][q]

@@ -416,8 +416,10 @@ func build(livery: int) -> void:
 	_extras(m, livery)
 	_interior(m)
 	shell_mesh = m.node(body)
+	shell_mesh.lod_bias = 6.0    # always near the camera
 	shell_mesh.extra_cull_margin = 0.6
 	glass = g.node(body, false)
+	glass.lod_bias = 6.0
 	_cab()
 	_doors(look)
 	_mirrors()

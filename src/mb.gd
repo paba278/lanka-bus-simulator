@@ -267,6 +267,7 @@ func graft(name: String, paint: Color, paint2 := Color.WHITE, paint3 := Color.WH
 	return o
 
 ## The same surface with fewer triangles, for further off: by how big an error it makes, in metres.
+## Too small a number here shows a crumpled car from close by when the game runs at its lowest sharpness.
 func _lods(f: Buf) -> Dictionary:
 	var o := {}
 	if f.far.is_empty(): return o
@@ -278,7 +279,7 @@ func _lods(f: Buf) -> Dictionary:
 			l.append_array(r[2 + k])
 			from = r[1]
 		l.append_array(f.i.slice(from))
-		o[[0.03, 0.11][k]] = l
+		o[[0.07, 0.28][k]] = l
 	return o
 
 func mesh() -> ArrayMesh:
