@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-const from = 'build/web', to = 'build/pages', PART = 40e6;
+const from = 'build/web', to = 'build/pages', PART = 7e6;
 fs.rmSync(to, { recursive: true, force: true });
 fs.mkdirSync(to + '/music', { recursive: true });
 for (const f of fs.readdirSync(from)) if (!['index.pck', 'index.html'].includes(f)) fs.copyFileSync(path.join(from, f), path.join(to, f));
@@ -27,16 +27,33 @@ async function isolate() {
   if (sessionStorage.isolating) return;
   sessionStorage.isolating = 1; location.reload(); await new Promise(() => {});
 }
+// Several parts at once, each kept in the browser, so that a second visit or a broken connection does not start again.
 async function unpack(tell) {
-  const names = ${JSON.stringify(parts)}, packed = ${gz.length}, all = new Uint8Array(${pck.length}); let got = 0, at = 0, i = 0, reader;
-  const whole = new ReadableStream({ async pull(c) {
-    for (;;) {
-      if (!reader) { if (i === names.length) { c.close(); return; } const r = await fetch(names[i++] + '?${version}'); if (!r.ok) throw new Error('The game could not be downloaded. Reload the page to try again.'); reader = r.body.getReader(); }
-      const { done, value } = await reader.read();
-      if (done) { reader = null; continue; }
-      got += value.length; tell(got / packed); c.enqueue(value); return;
+  const names = ${JSON.stringify(parts)}, packed = ${gz.length}, all = new Uint8Array(${pck.length}), have = names.map(() => 0);
+  const name = 'lanka-${version}', box = await caches.open(name).catch(() => null);
+  caches.keys().then((l) => l.forEach((k) => { if (k.startsWith('lanka-') && k !== name) caches.delete(k); })).catch(() => {});
+  const count = () => tell(have.reduce((x, y) => x + y) / packed, packed);
+  const get = async (i) => {
+    const kept = await box?.match(names[i]).catch(() => null);
+    if (kept) { const b = new Uint8Array(await kept.arrayBuffer()); have[i] = b.length; count(); return b; }
+    for (let turn = 1; ; turn++) try {
+      have[i] = 0;
+      const r = await fetch(names[i] + '?${version}'); if (!r.ok) throw new Error(r.status);
+      const bits = []; for (const s = r.body.getReader(); ;) { const { done, value } = await s.read(); if (done) break; bits.push(value); have[i] += value.length; count(); }
+      const b = new Uint8Array(await new Blob(bits).arrayBuffer());
+      if (b.length !== Math.min(${PART}, packed - i * ${PART})) throw new Error('cut short');
+      box?.put(names[i], new Response(b)).catch(() => {});
+      return b;
+    } catch (e) {
+      if (turn > 4) throw new Error('The game could not be downloaded. Check the connection and reload the page: what has arrived is kept.');
+      await new Promise((r) => setTimeout(r, 1500 * turn));
     }
-  } });
+  };
+  const jobs = names.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; });
+  let next = 0; const worker = async () => { while (next < names.length) { const i = next++; await get(i).then(jobs[i].ok, jobs[i].no); } };
+  for (let k = 0; k < 5; k++) worker();
+  let i = 0, at = 0;
+  const whole = new ReadableStream({ async pull(c) { if (i === jobs.length) c.close(); else { c.enqueue(await jobs[i].p); jobs[i++] = {}; } } }, { highWaterMark: 1 });
   for (let r = whole.pipeThrough(new DecompressionStream('gzip')).getReader(); ;) { const { done, value } = await r.read(); if (done) break; all.set(value, at); at += value.length; }
   if (at !== all.length) throw new Error('The download is incomplete. Reload the page to try again.');
   return all.buffer;
@@ -45,7 +62,9 @@ async function unpack(tell) {
   await isolate();
   const missing`);
 swap("config.onProgress = (now, all) => { if (all > 0) { part.files = now / all; update(); } };", '');
-swap('engine.preloadFile(pack, pack)', 'unpack((k) => { part.files = k; update(); }).then((b) => engine.preloadFile(b, pack))');
+swap('engine.preloadFile(pack, pack)', 'unpack((k, size) => { part.files = Math.min(k, 0.999); part.size = size; update(); }).then((b) => { part.files = 1; update(); return engine.preloadFile(b, pack); })');
 swap("fetch('index.pck', { method: 'HEAD', cache: 'no-store' }).then((r) => r.headers.get('etag'))", "fetch('version.txt', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null))");
+swap("part.files < 1 ? 'Loading…'", "part.files < 1 ? `Downloading the game: ${Math.round(part.files * (part.size ?? 0) / 1e6)} of ${Math.round((part.size ?? 0) / 1e6)} MB. Next time it starts much faster.`");
+swap(' url(loading.jpg) center / cover', '');
 fs.writeFileSync(to + '/index.html', page);
 console.log(version, parts.length, 'parts', gz.length, 'bytes');
