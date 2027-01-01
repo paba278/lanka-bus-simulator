@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>$GODOT_PROJECT_NAME</title>
+$GODOT_HEAD_INCLUDE
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1114; }
+#canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+#load { position: fixed; inset: 0; display: grid; place-content: end start; padding: 7vh 6vw; color: #fff; background: #0c1114 url(loading.jpg) center / cover; font: 500 17px "Segoe UI", "Nirmala UI", system-ui, sans-serif; transition: opacity .5s; }
+#load::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, #0c111400 35%, #0c1114e6); }
+#load > * { position: relative; }
+#load h1 { margin: 0; font-size: clamp(30px, 4.6vw, 58px); line-height: 1.1; letter-spacing: -.01em; }
+#load p { margin: .4em 0 0; color: #ffd36b; }
+#bar { width: min(440px, 80vw); height: 6px; margin-top: 26px; border-radius: 3px; background: #ffffff2e; overflow: hidden; }
+#bar i { display: block; height: 100%; width: 100%; background: #e2402f; transform-origin: 0 0; transform: scaleX(.02); transition: transform .35s; }
+#load #step { color: #ffffffc9; font-size: 15px; margin-top: 12px; min-height: 3em; white-space: pre-line; max-width: 60ch; }
+#load.bad #bar { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">This browser cannot show the game.</canvas>
+<div id="load"><h1>Lanka Bus Simulator</h1><p lang="si">මධ්‍යම බස් නැවතුම්පළ · Central Bus Stand, Pettah<br>138 Maharagama · 100 Panadura · 120 Horana · 187 Airport · 1 Kandy · 2 Matara</p><div id="bar"><i></i></div><p id="step">Loading…</p></div>
+<script src="$GODOT_URL"></script>
+<script>
+const load = document.getElementById('load'), bar = document.querySelector('#bar i'), step = document.getElementById('step');
+const show = (part, text) => { bar.style.transform = `scaleX(${part})`; if (text) step.textContent = text; };
+const fail = (e) => { console.error(e); load.classList.add('bad'); step.textContent = String(e?.message ?? e); };
+
+// The engine draws into this context. Making it here lets the page prepare the shaders for it.
+const canvas = document.getElementById('canvas');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+const par = gl?.getExtension('KHR_parallel_shader_compile');
+
+// Hands the engine programs that are already built, and skips the ones it never draws with:
+// Godot first builds an "every feature" version of each material (baked light maps, area lights...), about two seconds each.
+const built = new Map(), text = new WeakMap(), kind = new WeakMap(), parts = new WeakMap(), swap = new WeakMap(), times = window.times = {};
+const time = (n) => { times[n] = Math.round(performance.now()); };
+let blank;   // stands in for all of those
+const key = (v, f, tf) => v.length + '|' + f.length + '|' + (tf ?? '') + '|' + v + '\0' + f;
+if (gl) {
+  const raw = {}; for (const n of ['createProgram', 'createShader', 'shaderSource', 'compileShader', 'getShaderParameter', 'attachShader', 'transformFeedbackVaryings', 'linkProgram', 'useProgram']) raw[n] = gl[n].bind(gl);
+  const known = (s) => text.get(s) === '' || built.text?.has(text.get(s));
+  blank = raw.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, 'void main() { gl_Position = vec4(0.0); }'], [gl.FRAGMENT_SHADER, 'precision lowp float; out vec4 c; void main() { c = vec4(1.0, 0.0, 1.0, 1.0); }']]) { const s = raw.createShader(t); raw.shaderSource(s, '#version 300 es\n// unused\n' + src); raw.compileShader(s); raw.attachShader(blank, s); }
+  raw.linkProgram(blank);
+  gl.createShader = (t) => { const s = raw.createShader(t); kind.set(s, t); return s; };
+  gl.shaderSource = (s, t) => {
+    if (t.includes('#define BASE_PASS\n') && !t.includes('#define DISABLE_LIGHTMAP\n')) t = '';
+    text.set(s, t); if (!known(s)) raw.shaderSource(s, t);
+  };
+  gl.compileShader = (s) => { if (!known(s)) raw.compileShader(s); };
+  gl.getShaderParameter = (s, q) => (q === gl.COMPILE_STATUS && known(s) ? true : raw.getShaderParameter(s, q));
+  gl.attachShader = (p, s) => { const q = parts.get(p) ?? {}; q[kind.get(s)] = s; parts.set(p, q); raw.attachShader(p, s); };
+  gl.transformFeedbackVaryings = (p, names, mode) => { const q = parts.get(p) ?? {}; q.tf = names.join(); parts.set(p, q); raw.transformFeedbackVaryings(p, names, mode); };
+  gl.linkProgram = (p) => {
+    const q = parts.get(p), v = q[gl.VERTEX_SHADER], f = q[gl.FRAGMENT_SHADER];
+    if (text.get(v) === '') { swap.set(p, blank); return; }
+    const k = key(text.get(v), text.get(f), q.tf), ready = built.get(k);
+    if (ready) { swap.set(p, ready); built.delete(k); return; }
+    for (const s of [v, f]) if (known(s)) { raw.shaderSource(s, text.get(s)); raw.compileShader(s); }
+    raw.linkProgram(p);
+  };
+  for (const n of ['getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'uniformBlockBinding', 'getActiveUniform', 'getActiveUniforms', 'getActiveUniformBlockParameter', 'getActiveUniformBlockName', 'getUniformIndices', 'getAttribLocation', 'getActiveAttrib', 'useProgram', 'deleteProgram', 'validateProgram']) {
+    const f = gl[n]; gl[n] = function (p, a, b, c) { return f.call(this, (p && swap.get(p)) ?? p, a, b, c); };
+  }
+  const drop = gl.deleteProgram; gl.deleteProgram = (p) => { if (swap.get(p) !== blank) drop.call(gl, p); };
+}
+
+// After every frame the engine asks whether the scissor test is on. The browser would stop and wait for the graphics
+// process to answer (up to 29 ms), so remember the answer here.
+if (gl) {
+  let scissor = false; const on = gl.enable.bind(gl), off = gl.disable.bind(gl), ask = gl.getParameter.bind(gl);
+  gl.enable = (c) => { if (c === gl.SCISSOR_TEST) scissor = true; on(c); };
+  gl.disable = (c) => { if (c === gl.SCISSOR_TEST) scissor = false; off(c); };
+  gl.getParameter = (n) => (n === gl.SCISSOR_TEST ? scissor : ask(n));
+}
+
+// Builds the shaders the game is known to need, many at once: those for the menu and a day trip before it starts, the others while it runs.
+let later = async () => {};
+async function warm(progress) {
+  try {
+    const r = await fetch('shaders.gz');
+    if (!par || !r.ok || !r.body) return;
+    const { text: src, list, first } = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
+    const G = WebGL2RenderingContext.prototype, made = new Map(), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (const e of gl.getSupportedExtensions()) gl.getExtension(e);
+    const stage = (t, i) => { if (!made.has(i)) { const s = G.createShader.call(gl, t); G.shaderSource.call(gl, s, src[i]); G.compileShader.call(gl, s); made.set(i, s); } return made.get(i); };
+    const begin = ([v, f, tf]) => {
+      const p = G.createProgram.call(gl), k = key(src[v], src[f], tf?.[0].join());
+      G.attachShader.call(gl, p, stage(gl.VERTEX_SHADER, v)); G.attachShader.call(gl, p, stage(gl.FRAGMENT_SHADER, f));
+      if (tf) G.transformFeedbackVaryings.call(gl, p, tf[0], tf[1]);
+      G.linkProgram.call(gl, p); built.set(k, p);
+      return { p, k };
+    };
+    const finished = (q) => {
+      if (!G.getProgramParameter.call(gl, q.p, par.COMPLETION_STATUS_KHR)) return false;
+      if (G.getProgramParameter.call(gl, q.p, gl.LINK_STATUS)) { G.getUniformLocation.call(gl, q.p, 'x'); G.getUniformBlockIndex.call(gl, q.p, 'x'); }   // the browser then has the answers at hand
+      else { if (built.get(q.k) === q.p) built.delete(q.k); console.warn('A prepared shader did not build; the engine will build its own.'); }
+      return true;
+    };
+    const run = async (jobs, width, gap, tell) => {
+      let busy = [], at = 0;
+      while (at < jobs.length || busy.length) {
+        while (at < jobs.length && busy.length < width && !window.driving) busy.push(begin(jobs[at++]));   // driving comes first
+        await pause(gap); busy = busy.filter((q) => !finished(q)); tell?.((at - busy.length) / jobs.length);
+      }
+    };
+    built.text = new Set(list.slice(0, first).flatMap(([v, f]) => [src[v], src[f]]));
+    await run(list.slice(0, first), 999, 25, progress);
+    window.warmed = first; time('shaders');
+    later = async () => { for (const j of list.slice(first)) for (const i of [j[0], j[1]]) built.text.add(src[i]); await run(list.slice(first).filter(([v, f, tf]) => !built.has(key(src[v], src[f], tf?.[0].join()))), 3, 60); window.warmed = list.length; time('all shaders'); };
+  } catch (e) { console.warn('Shader preparation skipped:', e); }
+}
+
+const config = $GODOT_CONFIG, threads = $GODOT_THREADS_ENABLED;
+const part = { files: 0, shaders: 0 };
+const update = () => show(0.02 + 0.45 * part.files + 0.33 * part.shaders, part.files < 1 ? 'Loading…' : 'Preparing the graphics (only slow the first time)…');
+(async () => {
+  const missing = Engine.getMissingFeatures({ threads });
+  if (missing.length) throw new Error('This browser is missing something the game needs. Try a current Chrome or Edge.\n' + missing.join('\n'));
+  const pack = config.executable + '.pck', extra = decodeURIComponent(location.hash.slice(1)).split(' ').filter(Boolean);
+  config.args = ['--main-pack', pack, ...(extra.length ? ['--', ...extra] : [])];
+  config.onProgress = (now, all) => { if (all > 0) { part.files = now / all; update(); } };
+  const engine = new Engine(config);
+  await Promise.all([engine.init(config.executable), engine.preloadFile(pack, pack).then(() => time('files')), warm((k) => { part.shaders = k; update(); })]);
+  time('engine'); show(0.85, 'Building the city…');
+  await new Promise((r) => setTimeout(r, 60));
+  await engine.start({});
+})().catch(fail);
+// The bus radio: plays the files in the folder "music" beside the game. Sudu Araliya comes first when it is there.
+window.radio = (() => {
+  const a = new Audio(); let list = [], at = 0, on = false, quiet = true;
+  a.volume = 0.5;
+  const nice = (f) => f.replace(/\.\w+$/, '');
+  const load = fetch('music/').then((r) => (r.ok ? r.json() : [])).then((l) => { const best = (f) => (/sudu|araliya|සුදු|අරලිය/i.test(f) ? 0 : 1); list = l.sort((x, y) => best(x) - best(y) || x.localeCompare(y)); }).catch(() => {});
+  const go = () => { if (on && !quiet) a.play().catch((e) => console.warn('Radio:', e.message)); else a.pause(); };
+  const tune = () => { a.src = 'music/' + encodeURIComponent(list[at]); go(); return 'Radio: ' + nice(list[at]); };
+  a.onended = () => { at = (at + 1) % list.length; tune(); };
+  return {
+    toggle() { if (!list.length) return 'Radio: no songs in the music folder'; on = !on; if (!on) { a.pause(); return 'Radio off'; } return a.src ? (go(), 'Radio: ' + nice(list[at])) : tune(); },
+    next() { if (!list.length) return 'Radio: no songs in the music folder'; if (on) at = (at + 1) % list.length; on = true; return tune(); },
+    hush(yes) { quiet = yes; go(); }, get state() { return { list, at, on, time: a.currentTime, paused: a.paused }; },
+  };
+})();
+// An open page keeps the version it was loaded with, so say when a newer one has been published.
+(() => {
+  const look = () => fetch('index.pck', { method: 'HEAD', cache: 'no-store' }).then((r) => r.headers.get('etag')).catch(() => null);
+  let mine; look().then((t) => { mine = t; });
+  const timer = setInterval(async () => {
+    if (window.driving) return;
+    const now = await look();
+    if (!mine || !now || now === mine) return;
+    clearInterval(timer);
+    const b = document.createElement('button');
+    b.textContent = 'A new version is ready: click to load it';
+    b.style.cssText = 'position:fixed;top:14px;right:14px;z-index:9;padding:12px 18px;border:0;border-radius:9px;background:#e8ad1a;color:#1a1408;font:600 17px sans-serif;cursor:pointer';
+    b.onclick = () => location.reload();
+    document.body.append(b);
+  }, 20000);
+})();
+// The game calls this once the city stands.
+window.gameReady = () => { show(1); load.style.opacity = 0; setTimeout(() => load.remove(), 550); canvas.focus(); window.isReady = true; time('ready'); setTimeout(() => later(), 400); };
+</script>
+</body>
+</html>
