@@ -10,7 +10,7 @@
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1114; }
 #canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
-#load { position: fixed; inset: 0; display: grid; place-content: end start; padding: 7vh 6vw; color: #fff; background: #0c1114 url(loading.jpg) center / cover; font: 500 17px "Segoe UI", "Nirmala UI", system-ui, sans-serif; transition: opacity .5s; }
+#load { position: fixed; inset: 0; display: grid; place-content: end start; padding: 7vh 6vw; color: #fff; background: #0c1114; font: 500 17px "Segoe UI", "Nirmala UI", system-ui, sans-serif; transition: opacity .5s; }
 #load::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, #0c111400 35%, #0c1114e6); }
 #load > * { position: relative; }
 #load h1 { margin: 0; font-size: clamp(30px, 4.6vw, 58px); line-height: 1.1; letter-spacing: -.01em; }
@@ -118,7 +118,7 @@ async function warm(progress) {
 
 const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":218772116,"index.wasm":31796946},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4}, threads = true;
 const part = { files: 0, shaders: 0 };
-const update = () => show(0.02 + 0.45 * part.files + 0.33 * part.shaders, part.files < 1 ? 'Loading…' : 'Preparing the graphics (only slow the first time)…');
+const update = () => show(0.02 + 0.45 * part.files + 0.33 * part.shaders, part.files < 1 ? `Downloading the game: ${Math.round(part.files * (part.size ?? 0) / 1e6)} of ${Math.round((part.size ?? 0) / 1e6)} MB. Next time it starts much faster.` : 'Preparing the graphics (only slow the first time)…');
 // Threads need an isolated page: the service worker sees to that, after one reload.
 async function isolate() {
   if (window.crossOriginIsolated || !navigator.serviceWorker) return;
@@ -126,16 +126,33 @@ async function isolate() {
   if (sessionStorage.isolating) return;
   sessionStorage.isolating = 1; location.reload(); await new Promise(() => {});
 }
+// Several parts at once, each kept in the browser, so that a second visit or a broken connection does not start again.
 async function unpack(tell) {
-  const names = ["game.0.bin","game.1.bin","game.2.bin"], packed = 81434550, all = new Uint8Array(218772116); let got = 0, at = 0, i = 0, reader;
-  const whole = new ReadableStream({ async pull(c) {
-    for (;;) {
-      if (!reader) { if (i === names.length) { c.close(); return; } const r = await fetch(names[i++] + '?4b9d67785433'); if (!r.ok) throw new Error('The game could not be downloaded. Reload the page to try again.'); reader = r.body.getReader(); }
-      const { done, value } = await reader.read();
-      if (done) { reader = null; continue; }
-      got += value.length; tell(got / packed); c.enqueue(value); return;
+  const names = ["game.0.bin","game.1.bin","game.2.bin","game.3.bin","game.4.bin","game.5.bin","game.6.bin","game.7.bin","game.8.bin","game.9.bin","game.10.bin","game.11.bin"], packed = 81434550, all = new Uint8Array(218772116), have = names.map(() => 0);
+  const name = 'lanka-4b9d67785433', box = await caches.open(name).catch(() => null);
+  caches.keys().then((l) => l.forEach((k) => { if (k.startsWith('lanka-') && k !== name) caches.delete(k); })).catch(() => {});
+  const count = () => tell(have.reduce((x, y) => x + y) / packed, packed);
+  const get = async (i) => {
+    const kept = await box?.match(names[i]).catch(() => null);
+    if (kept) { const b = new Uint8Array(await kept.arrayBuffer()); have[i] = b.length; count(); return b; }
+    for (let turn = 1; ; turn++) try {
+      have[i] = 0;
+      const r = await fetch(names[i] + '?4b9d67785433'); if (!r.ok) throw new Error(r.status);
+      const bits = []; for (const s = r.body.getReader(); ;) { const { done, value } = await s.read(); if (done) break; bits.push(value); have[i] += value.length; count(); }
+      const b = new Uint8Array(await new Blob(bits).arrayBuffer());
+      if (b.length !== Math.min(7000000, packed - i * 7000000)) throw new Error('cut short');
+      box?.put(names[i], new Response(b)).catch(() => {});
+      return b;
+    } catch (e) {
+      if (turn > 4) throw new Error('The game could not be downloaded. Check the connection and reload the page: what has arrived is kept.');
+      await new Promise((r) => setTimeout(r, 1500 * turn));
     }
-  } });
+  };
+  const jobs = names.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; });
+  let next = 0; const worker = async () => { while (next < names.length) { const i = next++; await get(i).then(jobs[i].ok, jobs[i].no); } };
+  for (let k = 0; k < 5; k++) worker();
+  let i = 0, at = 0;
+  const whole = new ReadableStream({ async pull(c) { if (i === jobs.length) c.close(); else { c.enqueue(await jobs[i].p); jobs[i++] = {}; } } }, { highWaterMark: 1 });
   for (let r = whole.pipeThrough(new DecompressionStream('gzip')).getReader(); ;) { const { done, value } = await r.read(); if (done) break; all.set(value, at); at += value.length; }
   if (at !== all.length) throw new Error('The download is incomplete. Reload the page to try again.');
   return all.buffer;
@@ -148,7 +165,7 @@ async function unpack(tell) {
   config.args = ['--main-pack', pack, ...(extra.length ? ['--', ...extra] : [])];
   
   const engine = new Engine(config);
-  await Promise.all([engine.init(config.executable), unpack((k) => { part.files = k; update(); }).then((b) => engine.preloadFile(b, pack)).then(() => time('files')), warm((k) => { part.shaders = k; update(); })]);
+  await Promise.all([engine.init(config.executable), unpack((k, size) => { part.files = Math.min(k, 0.999); part.size = size; update(); }).then((b) => { part.files = 1; update(); return engine.preloadFile(b, pack); }).then(() => time('files')), warm((k) => { part.shaders = k; update(); })]);
   time('engine'); show(0.85, 'Building the city…');
   await new Promise((r) => setTimeout(r, 60));
   await engine.start({});
