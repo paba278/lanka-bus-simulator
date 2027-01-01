@@ -116,7 +116,7 @@ async function warm(progress) {
   } catch (e) { console.warn('Shader preparation skipped:', e); }
 }
 
-const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":218772116,"index.wasm":31796946},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4}, threads = true;
+const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":218771988,"index.wasm":31796946},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4}, threads = true;
 const part = { files: 0, shaders: 0 };
 const update = () => show(0.02 + 0.45 * part.files + 0.33 * part.shaders, part.files < 1 ? `Downloading the game: ${Math.round(part.files * (part.size ?? 0) / 1e6)} of ${Math.round((part.size ?? 0) / 1e6)} MB. Next time it starts much faster.` : 'Preparing the graphics (only slow the first time)…');
 // Threads need an isolated page: the service worker sees to that, after one reload.
@@ -128,8 +128,8 @@ async function isolate() {
 }
 // Several parts at once, each kept in the browser, so that a second visit or a broken connection does not start again.
 async function unpack(tell) {
-  const names = ["game.0.bin","game.1.bin","game.2.bin","game.3.bin","game.4.bin","game.5.bin","game.6.bin","game.7.bin","game.8.bin","game.9.bin","game.10.bin","game.11.bin"], packed = 81434550, all = new Uint8Array(218772116), have = names.map(() => 0);
-  const name = 'lanka-4b9d67785433', box = await caches.open(name).catch(() => null);
+  const names = ["game.0.bin","game.1.bin","game.2.bin","game.3.bin","game.4.bin","game.5.bin","game.6.bin","game.7.bin","game.8.bin","game.9.bin","game.10.bin","game.11.bin"], packed = 81434415, all = new Uint8Array(218771988), have = names.map(() => 0);
+  const name = 'lanka-c651960fa010', box = await caches.open(name).catch(() => null);
   caches.keys().then((l) => l.forEach((k) => { if (k.startsWith('lanka-') && k !== name) caches.delete(k); })).catch(() => {});
   const count = () => tell(have.reduce((x, y) => x + y) / packed, packed);
   const get = async (i) => {
@@ -137,7 +137,7 @@ async function unpack(tell) {
     if (kept) { const b = new Uint8Array(await kept.arrayBuffer()); have[i] = b.length; count(); return b; }
     for (let turn = 1; ; turn++) try {
       have[i] = 0;
-      const r = await fetch(names[i] + '?4b9d67785433'); if (!r.ok) throw new Error(r.status);
+      const r = await fetch(names[i] + '?c651960fa010'); if (!r.ok) throw new Error(r.status);
       const bits = []; for (const s = r.body.getReader(); ;) { const { done, value } = await s.read(); if (done) break; bits.push(value); have[i] += value.length; count(); }
       const b = new Uint8Array(await new Blob(bits).arrayBuffer());
       if (b.length !== Math.min(7000000, packed - i * 7000000)) throw new Error('cut short');
