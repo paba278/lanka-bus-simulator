@@ -80,3 +80,7 @@ The built game is not in the repository. Open the folder once in Godot 4.8 (with
     node serve.mjs 5378
 
 and open http://localhost:5378. Create the folder `build/web` first.
+
+### On GitHub Pages
+
+`node tools/pages.mjs` turns `build/web` into `build/pages`: the game packed and cut into parts below GitHub's size limit, with a service worker that supplies the headers it needs. That folder is the branch `gh-pages`.
